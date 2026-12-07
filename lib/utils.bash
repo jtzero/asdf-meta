@@ -2,7 +2,6 @@
 
 set -euo pipefail
 
-# TODO: Ensure this is the correct GitHub homepage where releases can be downloaded for meta.
 GH_REPO="https://github.com/gitkb/meta"
 TOOL_NAME="meta"
 TOOL_TEST="meta --version"
@@ -14,7 +13,6 @@ fail() {
 
 curl_opts=(-fsSL)
 
-# NOTE: You might want to remove this if meta is not hosted on GitHub releases.
 if [ -n "${GITHUB_API_TOKEN:-}" ]; then
 	curl_opts=("${curl_opts[@]}" -H "Authorization: token $GITHUB_API_TOKEN")
 fi
@@ -24,27 +22,46 @@ sort_versions() {
 		LC_ALL=C sort -t. -k 1,1 -k 2,2n -k 3,3n -k 4,4n -k 5,5n | awk '{print $2}'
 }
 
-list_github_tags() {
-	git ls-remote --tags --refs "$GH_REPO" |
-		grep -o 'refs/tags/.*' | cut -d/ -f3- |
-		sed 's/^v//' # NOTE: You might want to adapt this sed to remove non-version strings from tags
+list_all_versions() {
+	# Only list versions released on or after 2022-01-01; pre-2022 tags are not meta releases.
+	# Tags carry no dates, so the GitHub releases API (published_at) is the source of truth.
+	curl "${curl_opts[@]}" "https://api.github.com/repos/gitkb/meta/releases?per_page=100" |
+		jq -r '.[] | select(.published_at >= "2022-01-01") | .tag_name' |
+		sed 's/^v//'
 }
 
-list_all_versions() {
-	# TODO: Adapt this. By default we simply list the tag names from GitHub releases.
-	# Change this function if meta has other means of determining installable versions.
-	list_github_tags
+# Print the release OS name (darwin|linux) for the current host. Fails on unsupported platforms.
+get_platform() {
+	local platform
+	platform="$(uname | tr '[:upper:]' '[:lower:]')"
+	case "$platform" in
+	darwin | linux) printf "%s" "$platform" ;;
+	*) fail "Unsupported platform '$platform'. Only darwin and linux are supported." ;;
+	esac
+}
+
+# Print the release arch name (x64|arm64) for the current host. Fails on unsupported architectures.
+get_arch() {
+	local arch
+	arch="$(uname -m)"
+	case "$arch" in
+	x86_64 | amd64) printf "x64" ;;
+	aarch64 | arm64) printf "arm64" ;;
+	*) fail "Unsupported architecture '$arch'. Only x86_64/amd64 and aarch64/arm64 are supported." ;;
+	esac
 }
 
 download_release() {
-	local version filename url
+	local version platform arch filename url
 	version="$1"
-	filename="$2"
+	platform="$2"
+	arch="$3"
+	filename="$4"
 
-	# TODO: Adapt the release URL convention for meta
-	url="$GH_REPO/archive/v${version}.tar.gz"
-
+	# Release assets are named meta-<platform>-<arch>.tar.gz
+	url="$GH_REPO/releases/download/v${version}/meta-${platform}-${arch}.tar.gz"
 	echo "* Downloading $TOOL_NAME release $version..."
+	set -x
 	curl "${curl_opts[@]}" -o "$filename" -C - "$url" || fail "Could not download $url"
 }
 
